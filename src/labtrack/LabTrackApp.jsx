@@ -4322,6 +4322,10 @@ function MeterCheckForm({ entry, equip, certificates = [], isExisting = false, c
       <div style={S.formGrid} className="ltFormGrid">
         <Field label="วันที่"><input type="date" style={S.input} value={f.date} onChange={set("date")} /></Field>
         <Field label="เวลา"><input type="time" style={S.input} value={f.time} onChange={set("time")} /></Field>
+        <Field label="รูปถ่ายหลักฐาน (ถ้ามี)" full plain>
+          <DailyPhotos photos={f.photos} equip={equip} recorder={f.checkedBy || currentDisplayName}
+            onChange={(photos) => setF(prev => ({ ...prev, photos }))} onBusyChange={setPhotoBusy} />
+        </Field>
         {(calOverdue || calBad) && (
           <div style={{ gridColumn: "1 / -1", fontSize: 12.5, color: "var(--ink)", background: "#FFF8EC", border: "1px solid #F3DDB5", borderRadius: 8, padding: "8px 10px", display: "flex", gap: 6, alignItems: "flex-start" }}>
             <FileWarning size={14} color="var(--amber)" style={{ flexShrink: 0, marginTop: 1 }} />
@@ -4522,10 +4526,6 @@ function MeterCheckForm({ entry, equip, certificates = [], isExisting = false, c
         </Field>
         )}
         <Field label="หมายเหตุ" full><textarea style={{ ...S.input, minHeight: 60 }} value={f.remarks} onChange={set("remarks")} /></Field>
-        <Field label="รูปถ่ายหลักฐาน (ถ้ามี)" full plain>
-          <DailyPhotos photos={f.photos} equip={equip} recorder={f.checkedBy || currentDisplayName}
-            onChange={(photos) => setF(prev => ({ ...prev, photos }))} onBusyChange={setPhotoBusy} />
-        </Field>
         {critNote && (
           <div style={{ gridColumn: "1 / -1", fontSize: 12, color: critNote.capped ? "var(--red)" : "var(--muted)", background: "#F5F8F7", borderRadius: 10, padding: "8px 12px", lineHeight: 1.55 }}>
             เกณฑ์จากผลทวนสอบ{critNote.date ? ` ${critNote.date}` : ""}{critNote.certNo ? ` · ใบรับรอง ${critNote.certNo}` : ""}: {critNote.text}
@@ -9956,6 +9956,10 @@ function DailyCheckForm({ entry, scale, isExisting = false, canApprove = false, 
       <div style={S.formGrid} className="ltFormGrid">
         <Field label="วันที่"><input type="date" style={S.input} value={f.date} onChange={set("date")} /></Field>
         <Field label="เวลา"><input type="time" style={S.input} value={f.time} onChange={set("time")} /></Field>
+        <Field label="รูปถ่ายหลักฐาน (ถ้ามี)" full plain>
+          <DailyPhotos photos={f.photos} equip={scale} recorder={f.checkedBy || currentDisplayName}
+            onChange={(photos) => setF(prev => ({ ...prev, photos }))} onBusyChange={setPhotoBusy} />
+        </Field>
 
         <Field label="สภาพทั่วไป" plain>
           <SegToggle
@@ -10028,10 +10032,6 @@ function DailyCheckForm({ entry, scale, isExisting = false, canApprove = false, 
         </Field>
         )}
         <Field label="หมายเหตุ" full><textarea style={{ ...S.input, minHeight: 60 }} value={f.remarks} onChange={set("remarks")} /></Field>
-        <Field label="รูปถ่ายหลักฐาน (ถ้ามี)" full plain>
-          <DailyPhotos photos={f.photos} equip={scale} recorder={f.checkedBy || currentDisplayName}
-            onChange={(photos) => setF(prev => ({ ...prev, photos }))} onBusyChange={setPhotoBusy} />
-        </Field>
         {critNote && (
           <div style={{ gridColumn: "1 / -1", fontSize: 12, color: critNote.capped ? "var(--red)" : "var(--muted)", background: "#F5F8F7", borderRadius: 10, padding: "8px 12px", lineHeight: 1.55 }}>
             เกณฑ์จากผลทวนสอบ{critNote.date ? ` ${critNote.date}` : ""}{critNote.certNo ? ` · ใบรับรอง ${critNote.certNo}` : ""}: {critNote.text}
