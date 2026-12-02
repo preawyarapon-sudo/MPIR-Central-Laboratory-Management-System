@@ -15,6 +15,7 @@ import { getDatabase, ref, onValue, runTransaction } from "firebase/database";
 import * as XLSX from "xlsx";
 import { db as labtrackDb } from "./firebase.js";
 import { can, guard, guardList, subscribeAccess } from "./access.js";
+import { DailyPhotos, PhotoCount } from "./dailyPhotos.jsx";
 import { roundsOf, verifySummary, VERIFICATION_REQUIRED_FROM as LF068_REQUIRED_FROM } from "../calibration/calc.js";
 
 // Lab decision (14 ต.ค. 2569): no approvals inside the app — checks and
@@ -3449,7 +3450,7 @@ function EquipmentDetail({ item, certificates = [], activities, dailyChecks = []
       return {
         key: "d" + c.id, cat: "dailyCheck", icon: FlaskConical, title: "Daily check",
         when: `${fmtDate(c.date)}${c.time ? ` ${c.time}` : ""}`, sortKey: (c.date || "") + (c.time || ""),
-        who: c.checkedBy || "-", whoSub: IN_APP_APPROVAL ? (c.approved ? `อนุมัติโดย ${c.approvedByName || "-"}` : "รออนุมัติ") : "",
+        who: c.photos && c.photos.length ? <>{c.checkedBy || "-"} · <PhotoCount photos={c.photos} /></> : (c.checkedBy || "-"), whoSub: IN_APP_APPROVAL ? (c.approved ? `อนุมัติโดย ${c.approvedByName || "-"}` : "รออนุมัติ") : "",
         status: c.result === true ? { text: "ผ่าน", ...DONE } : c.result === false ? { text: "ไม่ผ่าน", fg: "#C6493B", bg: "#FDF1F1", line: "#F2C4C4" } : null,
         note: h.value != null ? { tone: "info", icon: ClipboardCheck, text: <>ผลตรวจ : <b>{h.value}{h.unit ? ` ${h.unit}` : ""}</b></> } : null,
         onOpen: () => openDaily(c, true),
@@ -4269,6 +4270,7 @@ function MeterCheckForm({ entry, equip, certificates = [], isExisting = false, c
     : isGlassThermometer ? GLASS_THERMOMETER_PREUSE_ITEMS
     : METER_PREUSE_ITEMS;
   const [f, setF] = useState(() => ({ ...blankMeterCheckEntry(entry?.equipmentId), ...entry }));
+  const [photoBusy, setPhotoBusy] = useState(false);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const setPh = (key) => (e) => setF({ ...f, phReadings: { ...f.phReadings, [key]: e.target.value } });
   const setPreUse = (key) => (v) => setF({ ...f, preUse: { ...f.preUse, [key]: v } });
@@ -4520,6 +4522,10 @@ function MeterCheckForm({ entry, equip, certificates = [], isExisting = false, c
         </Field>
         )}
         <Field label="หมายเหตุ" full><textarea style={{ ...S.input, minHeight: 60 }} value={f.remarks} onChange={set("remarks")} /></Field>
+        <Field label="รูปถ่ายหลักฐาน (ถ้ามี)" full plain>
+          <DailyPhotos photos={f.photos} equip={equip} recorder={f.checkedBy || currentDisplayName}
+            onChange={(photos) => setF(prev => ({ ...prev, photos }))} onBusyChange={setPhotoBusy} />
+        </Field>
         {critNote && (
           <div style={{ gridColumn: "1 / -1", fontSize: 12, color: critNote.capped ? "var(--red)" : "var(--muted)", background: "#F5F8F7", borderRadius: 10, padding: "8px 12px", lineHeight: 1.55 }}>
             เกณฑ์จากผลทวนสอบ{critNote.date ? ` ${critNote.date}` : ""}{critNote.certNo ? ` · ใบรับรอง ${critNote.certNo}` : ""}: {critNote.text}
@@ -4545,7 +4551,7 @@ function MeterCheckForm({ entry, equip, certificates = [], isExisting = false, c
           const resetApproval = f.approved ? { approved: false, approvedByName: "", approvedByUsername: "", approvedAt: "" } : {};
           onSave({ ...f, phResults: isPh ? phRows : undefined, ecResult: isEc ? ecResult : undefined, polarimeterResult: isPolarimeter ? polarimeterResult : undefined, ovenResult: isOven ? ovenResult : undefined, refractometerResult: isRefractometer ? refractometerResult : undefined, coolingBathResult: isCoolingBath ? coolingBathResult : undefined, humidityResult: isHumidity && !isSilica ? humidityResult : undefined, silicaResult: silicaResult || undefined, roomEnvResult: isRoomEnv ? roomEnvResult : undefined, result, ...resetApproval });
         }}
-        disabled={!canSave}
+        disabled={!canSave || photoBusy}
         extra={showApproveButton && (
           <button
             style={{ ...S.primaryBtn, background: "var(--green)", boxShadow: "none" }}
@@ -9454,7 +9460,7 @@ function CheckLogTable({ rows, unitLabel, onEdit, onDelete, emptyText, onShowAll
               </div>
               <div style={{ display: "flex", alignItems: "flex-end", gap: 8, marginTop: 10 }}>
                 <div style={{ flex: 1, minWidth: 0, fontSize: 12.5 }}>
-                  <div>{r.by || "-"}{r.approval && <span style={{ color: r.approved ? "#1E8A57" : "#A86A00" }}> · {r.approval}</span>}</div>
+                  <div>{r.by || "-"}{r.approval && <span style={{ color: r.approved ? "#1E8A57" : "#A86A00" }}> · {r.approval}</span>}{r.rec && r.rec.photos && r.rec.photos.length > 0 && <> · <PhotoCount photos={r.rec.photos} /></>}</div>
                   {r.note && <div style={{ color: "var(--muted)", marginTop: 2, wordBreak: "break-word" }}>{r.note}</div>}
                   <div style={{ marginTop: 6 }} onClick={e => e.stopPropagation()}>{approverCell(r, true)}</div>
                 </div>
@@ -9486,7 +9492,7 @@ function CheckLogTable({ rows, unitLabel, onEdit, onDelete, emptyText, onShowAll
               const st = RESULT_STYLE[r.result];
               return (
                 <tr key={r.key} onClick={() => onEdit && onEdit(r)} style={{ cursor: onEdit ? "pointer" : "default" }}>
-                  <td style={td}><div style={{ fontWeight: 700, fontSize: 14, whiteSpace: "nowrap" }}>{fmtDate(r.date)}</div>{r.time && <div style={{ color: "var(--muted)", fontSize: 12.5, marginTop: 2 }}>{r.time}</div>}</td>
+                  <td style={td}><div style={{ fontWeight: 700, fontSize: 14, whiteSpace: "nowrap" }}>{fmtDate(r.date)}</div>{r.time && <div style={{ color: "var(--muted)", fontSize: 12.5, marginTop: 2 }}>{r.time}</div>}{r.rec && r.rec.photos && r.rec.photos.length > 0 && <div style={{ marginTop: 2 }}><PhotoCount photos={r.rec.photos} /></div>}</td>
                   <td style={td}>{r.kind === "daily" ? pill("#EAF2FD", "#1D5FB8", "#BFD5F3", "Daily") : pill("#F3EEFB", "#6A43B5", "#D9CCF0", "Intermediate")}</td>
                   <td style={td}>
                     {r.value != null ? (
@@ -9926,6 +9932,7 @@ function DailyCheckForm({ entry, scale, isExisting = false, canApprove = false, 
     approved: false, approvedByName: "", approvedByUsername: "", approvedAt: "",
     ...entry,
   }));
+  const [photoBusy, setPhotoBusy] = useState(false);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const setWeight = (key) => (e) => setF({ ...f, weights: { ...f.weights, [key]: e.target.value } });
 
@@ -10021,6 +10028,10 @@ function DailyCheckForm({ entry, scale, isExisting = false, canApprove = false, 
         </Field>
         )}
         <Field label="หมายเหตุ" full><textarea style={{ ...S.input, minHeight: 60 }} value={f.remarks} onChange={set("remarks")} /></Field>
+        <Field label="รูปถ่ายหลักฐาน (ถ้ามี)" full plain>
+          <DailyPhotos photos={f.photos} equip={scale} recorder={f.checkedBy || currentDisplayName}
+            onChange={(photos) => setF(prev => ({ ...prev, photos }))} onBusyChange={setPhotoBusy} />
+        </Field>
         {critNote && (
           <div style={{ gridColumn: "1 / -1", fontSize: 12, color: critNote.capped ? "var(--red)" : "var(--muted)", background: "#F5F8F7", borderRadius: 10, padding: "8px 12px", lineHeight: 1.55 }}>
             เกณฑ์จากผลทวนสอบ{critNote.date ? ` ${critNote.date}` : ""}{critNote.certNo ? ` · ใบรับรอง ${critNote.certNo}` : ""}: {critNote.text}
@@ -10049,7 +10060,7 @@ function DailyCheckForm({ entry, scale, isExisting = false, canApprove = false, 
           const resetApproval = f.approved ? { approved: false, approvedByName: "", approvedByUsername: "", approvedAt: "" } : {};
           onSave({ ...f, weightResults: weightRows, result, ...resetApproval });
         }}
-        disabled={!canSave}
+        disabled={!canSave || photoBusy}
         extra={showApproveButton && (
           <button
             style={{ ...S.primaryBtn, background: "var(--green)", boxShadow: "none" }}
