@@ -15,7 +15,7 @@ import { getDatabase, ref, onValue, runTransaction } from "firebase/database";
 import * as XLSX from "xlsx";
 import { db as labtrackDb } from "./firebase.js";
 import { can, guard, guardList, subscribeAccess } from "./access.js";
-import { DailyPhotos, PhotoCount } from "./dailyPhotos.jsx";
+import { DailyPhotos, PhotoCount, PHOTO_UPLOAD_URL } from "./dailyPhotos.jsx";
 import { roundsOf, verifySummary, VERIFICATION_REQUIRED_FROM as LF068_REQUIRED_FROM } from "../calibration/calc.js";
 
 // Lab decision (14 ต.ค. 2569): no approvals inside the app — checks and
@@ -4231,6 +4231,11 @@ function CheckPointsMini({ c }) {
 }
 // Blank entry shape for a fresh pH/EC daily check — mirrors the blank scale
 // entry created alongside it in EquipmentDetail's "Daily check" button.
+// A new daily check must carry at least one photo (only once photo storage
+// is set up, so the form never gets stuck without it). Records saved before
+// this rule can still be edited without one.
+const dailyPhotoMissing = (f, isExisting) => !!PHOTO_UPLOAD_URL && !isExisting && !(Array.isArray(f.photos) && f.photos.length > 0);
+
 function blankMeterCheckEntry(equipmentId) {
   return {
     id: uid(), equipmentId, date: todayISO(), time: new Date().toTimeString().slice(0, 5),
@@ -4314,7 +4319,8 @@ function MeterCheckForm({ entry, equip, certificates = [], isExisting = false, c
       : isRoomEnv ? roomEnvResult.pass
       : isEc ? ecResult.pass
       : true));
-  const canSave = readingsComplete && preUseChosen && f.checkedBy.trim().length > 0;
+  const photoMissing = dailyPhotoMissing(f, isExisting);
+  const canSave = readingsComplete && preUseChosen && f.checkedBy.trim().length > 0 && !photoMissing;
   const showApproveButton = IN_APP_APPROVAL && isExisting && canApprove && !f.approved;
 
   return (
@@ -4322,9 +4328,10 @@ function MeterCheckForm({ entry, equip, certificates = [], isExisting = false, c
       <div style={S.formGrid} className="ltFormGrid">
         <Field label="วันที่"><input type="date" style={S.input} value={f.date} onChange={set("date")} /></Field>
         <Field label="เวลา"><input type="time" style={S.input} value={f.time} onChange={set("time")} /></Field>
-        <Field label="รูปถ่ายหลักฐาน (ถ้ามี)" full plain>
+        <Field label={PHOTO_UPLOAD_URL && !isExisting ? "รูปถ่ายหลักฐาน *" : "รูปถ่ายหลักฐาน"} full plain>
           <DailyPhotos photos={f.photos} equip={equip} recorder={f.checkedBy || currentDisplayName}
             onChange={(photos) => setF(prev => ({ ...prev, photos }))} onBusyChange={setPhotoBusy} />
+          {photoMissing && <div style={{ color: "#B03A2E", fontSize: 12.5, marginTop: 6 }}>ต้องถ่ายรูปอย่างน้อย 1 รูปจึงจะบันทึกได้</div>}
         </Field>
         {(calOverdue || calBad) && (
           <div style={{ gridColumn: "1 / -1", fontSize: 12.5, color: "var(--ink)", background: "#FFF8EC", border: "1px solid #F3DDB5", borderRadius: 8, padding: "8px 10px", display: "flex", gap: 6, alignItems: "flex-start" }}>
@@ -9944,7 +9951,8 @@ function DailyCheckForm({ entry, scale, isExisting = false, canApprove = false, 
   const flagsChosen = f.condition && f.level && f.clean && f.zero;
   const result = (!flagsChosen || !allWeightsEntered) ? null
     : (!dailyCheckPasses(f) ? false : weightRows.every(r => r.pass));
-  const canSave = flagsChosen && allWeightsEntered && f.checkedBy.trim().length > 0;
+  const photoMissing = dailyPhotoMissing(f, isExisting);
+  const canSave = flagsChosen && allWeightsEntered && f.checkedBy.trim().length > 0 && !photoMissing;
   // The approve button only ever acts on an already-saved record — a brand
   // new, unsaved form has nothing yet for an approver to sign off on. It
   // must be saved first (by whoever performed the check), then a separate
@@ -9956,9 +9964,10 @@ function DailyCheckForm({ entry, scale, isExisting = false, canApprove = false, 
       <div style={S.formGrid} className="ltFormGrid">
         <Field label="วันที่"><input type="date" style={S.input} value={f.date} onChange={set("date")} /></Field>
         <Field label="เวลา"><input type="time" style={S.input} value={f.time} onChange={set("time")} /></Field>
-        <Field label="รูปถ่ายหลักฐาน (ถ้ามี)" full plain>
+        <Field label={PHOTO_UPLOAD_URL && !isExisting ? "รูปถ่ายหลักฐาน *" : "รูปถ่ายหลักฐาน"} full plain>
           <DailyPhotos photos={f.photos} equip={scale} recorder={f.checkedBy || currentDisplayName}
             onChange={(photos) => setF(prev => ({ ...prev, photos }))} onBusyChange={setPhotoBusy} />
+          {photoMissing && <div style={{ color: "#B03A2E", fontSize: 12.5, marginTop: 6 }}>ต้องถ่ายรูปอย่างน้อย 1 รูปจึงจะบันทึกได้</div>}
         </Field>
 
         <Field label="สภาพทั่วไป" plain>
