@@ -164,7 +164,7 @@ function UsersTab({ accounts, me, cfg }) {
         <select value={roleF} onChange={e => setRoleF(e.target.value)} aria-label="กรองบทบาท"
           style={{ width: "100%", height: 36, marginTop: 8, border: `1px solid ${T.border}`, borderRadius: 8, fontFamily: "inherit", fontSize: 13 }}>
           <option value="all">ทุกบทบาท ({accounts.length})</option>
-          {["admin", "approver", "booking"].map(r => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
+          {["admin", "approver", "booking", "dailycheck"].map(r => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
         </select>
         <div style={{ marginTop: 8, maxHeight: 520, overflowY: "auto", display: "flex", flexDirection: "column", gap: 4 }}>
           {shown.map(a => {
@@ -187,7 +187,7 @@ function UsersTab({ accounts, me, cfg }) {
             <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13, marginLeft: "auto" }}>บทบาท
               <select value={cur.role} onChange={e => setDraft({ ...cur, role: e.target.value })} disabled={sel === me}
                 style={{ height: 34, border: `1px solid ${T.border}`, borderRadius: 8, fontFamily: "inherit", fontSize: 13 }}>
-                {["admin", "approver", "booking"].map(r => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
+                {["admin", "approver", "booking", "dailycheck"].map(r => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
               </select>
             </label>
           </div>
@@ -230,7 +230,7 @@ function RolesTab({ accounts, me, cfg }) {
   return (
     <div style={card}>
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-        {["admin", "approver", "booking", "guest"].map(r => (
+        {["admin", "approver", "booking", "dailycheck", "guest"].map(r => (
           <button key={r} onClick={() => setRole(r)} style={{ ...btn(false), borderRadius: 999, background: role === r ? T.light : "#fff", borderColor: role === r ? T.primary : T.border, color: role === r ? T.primary : T.text }}>
             {ROLE_LABEL[r]} {r !== "guest" && <span style={{ fontWeight: 400, color: T.muted }}>({accounts.filter(a => (cfg.users[a.username]?.role || a.role) === r).length})</span>}
           </button>

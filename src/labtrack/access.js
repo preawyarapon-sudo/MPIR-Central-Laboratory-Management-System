@@ -41,7 +41,7 @@ export const MODULES = [
   { key: "analysisReports", area: "ติดตามงานวิเคราะห์", label: "LF-045 · Excel", actions: ["view", "export"] },
   { key: "users", area: "ผู้ดูแลระบบ", label: "ผู้ใช้และสิทธิ์", actions: ["view", "edit"] },
 ];
-export const ROLE_LABEL = { admin: "Admin", approver: "Approver", booking: "Booking", guest: "QR guest" };
+export const ROLE_LABEL = { admin: "Admin", approver: "Approver", booking: "Booking", dailycheck: "ผู้บันทึก Daily check", guest: "QR guest" };
 
 const all = (except = []) => MODULES.filter(m => !except.includes(m.key)).flatMap(m => m.actions.map(a => `${m.key}.${a}`));
 
@@ -51,6 +51,8 @@ export const DEFAULT_ROLES = {
   admin: all(["users"]),
   approver: all(["users"]),
   booking: ["dashboard.view", "bookings.view", "bookings.create", "bookings.edit", "calendar.view", "jobs.view", "analysisProgress.view"],
+  // Daily-check recorders (3 ธ.ค. 2569): only Instrument Assurance → Daily check.
+  dailycheck: ["dailyCheck.view", "dailyCheck.create", "dailyCheck.edit", "instruments.view", "history.view"],
   guest: ["dailyCheck.view", "dailyCheck.create", "instruments.view", "history.view"],
 };
 // Lab decision 26 พ.ย. 2569: yaraponp is the only admin of users/permissions;
