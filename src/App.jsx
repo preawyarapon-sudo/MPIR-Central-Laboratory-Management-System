@@ -243,7 +243,7 @@ const ACCOUNTS = [
   { username: "thipphawanw", password: "mpir1234", role: "booking", name: "Thipphawan Wongfaideang" },
   { username: "chontichan", password: "mpir1234", role: "booking", name: "Chonticha Naeoaolo" },
   { username: "ponchaiw", password: "mpir1234", role: "booking", name: "Ponchai Wawilai" },
-  { username: "yaraponp", password: "mpir1234", role: "approver", name: "Yarapon Puttakot" },
+  { username: "yaraponp", password: "mpir1234", role: "approver", name: "ญาราภรณ์" },
   { username: "sasipimf", password: "mpir1234", role: "booking", name: "Sasipim Foisoongnern" },
   { username: "thimphilatchanantl", password: "mpir1234", role: "booking", name: "Thimphilatchanant Lakool" },
   { username: "sarawutc", password: "mpir1234", role: "booking", name: "Sarawut Chuayaurachon" },
@@ -287,7 +287,10 @@ function loadSession() {
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     // must still match a known account (in case ACCOUNTS ever changes)
-    if (ACCOUNTS.some(a => a.username === parsed.username && a.role === parsed.role)) return parsed;
+    // (the display name is refreshed from ACCOUNTS so a renamed account
+    // shows its new name without signing in again)
+    const acc = ACCOUNTS.find(a => a.username === parsed.username && a.role === parsed.role);
+    if (acc) return { ...parsed, name: acc.name || acc.username };
     return null;
   } catch {
     return null;
