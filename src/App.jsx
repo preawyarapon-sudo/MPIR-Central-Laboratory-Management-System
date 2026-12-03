@@ -47,7 +47,7 @@ const TABS = [
    existing form (do=…); nothing here saves data. Booking accounts see only
    what their role already reaches. */
 const QUICK_ACTIONS = [
-  { key: "daily", label: "บันทึก Daily check", url: "/?app=calibration&view=dailyAll", roles: ["admin", "approver"], perm: ["dailyCheck", "create"] },
+  { key: "daily", label: "บันทึก Daily check", url: "/?app=calibration&view=dailyAll", roles: ["admin", "approver", "dailycheck"], perm: ["dailyCheck", "create"] },
   { key: "booking", label: "จองเครื่องมือ", url: "/?tab=bookings&do=newBooking", roles: ["admin", "approver", "booking"], perm: ["bookings", "create"] },
   { key: "job", label: "สร้างรหัสงาน", url: "/?app=analysis&tab=jobs&do=newJob", roles: ["admin", "approver"], perm: ["jobs", "create"] },
   { key: "pr", label: "ออกใบขอซื้อ (PR)", url: "/?tab=purchase&do=newPR", roles: ["admin", "approver"], perm: ["purchase", "create"] },
@@ -259,6 +259,11 @@ const ACCOUNTS = [
   { username: "phatthariyap", password: "mpir1234", role: "booking", name: "Phatthariya Phromngulueam" },
   { username: "kachaporns", password: "mpir1234", role: "booking", name: "Kachaporn Saenluang" },
   { username: "suteek", password: "mpir1234", role: "booking", name: "Sutee Kiddee" },
+  // Daily-check recorders (added 3 ธ.ค. 2569) — Instrument Assurance →
+  // Daily check only (see the "dailycheck" role in labtrack/access.js).
+  { username: "pranom", password: "mpir1234", role: "dailycheck", name: "ประนอม" },
+  { username: "jessadaporn", password: "mpir1234", role: "dailycheck", name: "เจษฎาภรณ์" },
+  { username: "chayanin", password: "mpir1234", role: "dailycheck", name: "ชญานิน" },
 ];
 
 const SESSION_KEY = "mpirLabSession";
@@ -515,9 +520,12 @@ export default function App() {
   const canApprove = accessRole === "admin" || accessRole === "approver";
   const AREA_PERM = { labtrack: null, calibration: "instruments", analysis: "jobs", users: "users" };
   const allTabs = [...TABS, { key: "users", label: "ผู้ใช้และสิทธิ์", short: "ผู้ใช้และสิทธิ์", sub: "Admin", Icon: Users }];
+  const isDailyOnly = accessRole === "dailycheck";
   const visibleTabs = isBookingOnly ? TABS.filter(t => t.key === "labtrack")
+    : isDailyOnly ? TABS.filter(t => t.key === "calibration")
     : allTabs.filter(t => !AREA_PERM[t.key] || can(AREA_PERM[t.key], "view"));
-  const activeSection = isBookingOnly || !visibleTabs.some(t => t.key === section) ? "labtrack" : section;
+  const activeSection = isDailyOnly ? "calibration"
+    : isBookingOnly || !visibleTabs.some(t => t.key === section) ? "labtrack" : section;
 
   function logout() {
     localStorage.removeItem(SESSION_KEY);
@@ -529,7 +537,8 @@ export default function App() {
   const calQ = new URLSearchParams(window.location.search);
   const calEquip = calQ.get("equip");
   const calInitial = calQ.get("new") === "1" ? { name: "equipNew" }
-    : calEquip ? (calQ.get("edit") === "1" ? { name: "equipEdit", instrumentId: calEquip } : { name: "instrument", instrumentId: calEquip }) : null;
+    : calEquip ? (calQ.get("edit") === "1" ? { name: "equipEdit", instrumentId: calEquip } : { name: "instrument", instrumentId: calEquip })
+    : isDailyOnly ? { name: "dailyAll" } : null;
 
   return (
     <div style={styles.page} className="appPage">
@@ -605,7 +614,7 @@ export default function App() {
 
 // Colours and font come from TOKENS_CSS above: blue #1F5FA8 + white, Sarabun.
 const styles = {
-  areaFrame: { background: "#fff", border: "1px solid var(--mpir-border)", borderRadius: 12, overflow: "hidden" },
+  areaFrame: { background: "#fff", border: "1px solid var(--mpir-border)", borderRadius: 12, overflow: "clip" },
   page: {
     fontFamily: "var(--mpir-font)",
     background: "var(--mpir-page)",
