@@ -13,7 +13,7 @@
 //   VITE_PHOTO_UPLOAD_URL  – the Apps Script web-app URL (…/exec)
 //   VITE_PHOTO_UPLOAD_KEY  – the shared key set in the script
 import { useRef, useState } from "react";
-import { Camera, X, AlertTriangle, ExternalLink, ScanLine } from "lucide-react";
+import { Camera, X, AlertTriangle, ScanLine } from "lucide-react";
 
 const ENV = import.meta.env || {};
 export const PHOTO_UPLOAD_URL = ENV.VITE_PHOTO_UPLOAD_URL || "";
@@ -281,15 +281,12 @@ export function DailyPhotos({ photos = [], onChange, equip, recorder = "", onBus
               </div>
             );
           })}
-          <div style={{ fontSize: 11.5, color: "var(--muted, #5B6675)" }}>ระบบใส่ค่าที่ AI อ่านได้ลงช่องที่ยังว่างให้ ตรวจเทียบกับรูปและแก้ได้ก่อนกดบันทึกทุกครั้ง · ระบบเก็บค่าที่ AI อ่านไว้คู่กับค่าที่บันทึกจริง</div>
         </div>
       )}
       <input ref={inputRef} type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={onPick} />
-      <div style={{ fontSize: 11.5, color: "var(--muted, #5B6675)", marginTop: 6, lineHeight: 1.5 }}>
-        {configured
-          ? <>ระบบพิมพ์วันเวลา รหัสเครื่อง และชื่อผู้บันทึกลงบนรูป แล้วเก็บไว้ใน Google Drive ของแล็บ · สูงสุด {MAX_PHOTOS} รูปต่อรายการ · กดรูปเพื่อดูขนาดเต็ม <ExternalLink size={10} /></>
-          : "ยังไม่ได้ตั้งค่าที่เก็บรูป (ผู้ดูแลระบบต้องใส่ลิงก์ Apps Script ใน Vercel ก่อน)"}
-      </div>
+      {!configured && (
+        <div style={{ fontSize: 11.5, color: "var(--muted, #5B6675)", marginTop: 6 }}>ยังไม่ได้ตั้งค่าที่เก็บรูป (ผู้ดูแลระบบต้องใส่ลิงก์ Apps Script ใน Vercel ก่อน)</div>
+      )}
     </div>
   );
 }
