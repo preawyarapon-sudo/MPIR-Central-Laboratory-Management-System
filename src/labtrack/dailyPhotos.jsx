@@ -13,7 +13,7 @@
 //   VITE_PHOTO_UPLOAD_URL  – the Apps Script web-app URL (…/exec)
 //   VITE_PHOTO_UPLOAD_KEY  – the shared key set in the script
 import { useRef, useState } from "react";
-import { Camera, X, AlertTriangle, ScanLine } from "lucide-react";
+import { Camera, X, AlertTriangle } from "lucide-react";
 
 const ENV = import.meta.env || {};
 export const PHOTO_UPLOAD_URL = ENV.VITE_PHOTO_UPLOAD_URL || "";
@@ -65,11 +65,18 @@ export async function stampPhoto(file, lines, when = new Date()) {
   return canvas.toDataURL("image/jpeg", JPEG_QUALITY);
 }
 
+// fetch() only throws when no readable answer came back (no signal, or the
+// Apps Script stopped with an error page instead of JSON).
+async function postScript(init) {
+  try { return await fetch(PHOTO_UPLOAD_URL, init); }
+  catch { throw new Error("เชื่อมต่อ Apps Script ไม่ได้ (สัญญาณ หรือสคริปต์ขัดข้อง)"); }
+}
+
 async function uploadPhoto(dataUrl, name, meta) {
   if (!PHOTO_UPLOAD_URL) throw new Error("ยังไม่ได้ตั้งค่าที่เก็บรูป");
   // text/plain keeps this a "simple" request (no CORS preflight), which is
   // what Apps Script web apps accept.
-  const res = await fetch(PHOTO_UPLOAD_URL, {
+  const res = await postScript({
     method: "POST",
     headers: { "Content-Type": "text/plain;charset=utf-8" },
     body: JSON.stringify({ key: PHOTO_UPLOAD_KEY, name, mime: "image/jpeg", data: dataUrl.split(",")[1], meta }),
@@ -80,66 +87,11 @@ async function uploadPhoto(dataUrl, name, meta) {
   return out; // { ok, id, url, savedAt }
 }
 
-// Ask the Apps Script to read the display in a saved photo (AI vision).
-// targets: [{ key, label, unit, nominal }]. Returns { values: {key: "12.34"},
-// readings: [{value, unit, what}], readable, note, model }.
-export async function readPhoto(fileId, targets, equip) {
-  if (!PHOTO_UPLOAD_URL) throw new Error("ยังไม่ได้ตั้งค่าที่เก็บรูป");
-  const res = await fetch(PHOTO_UPLOAD_URL, {
-    method: "POST",
-    headers: { "Content-Type": "text/plain;charset=utf-8" },
-    body: JSON.stringify({
-      key: PHOTO_UPLOAD_KEY, action: "read", fileId,
-      equipment: equip ? { type: equip.type, code: equip.code, name: equip.name } : null,
-      targets: targets.map(t => ({ key: t.key, label: t.label, unit: t.unit || "", nominal: t.nominal ?? null })),
-    }),
-  });
-  let out = null;
-  try { out = await res.json(); } catch { /* fall through */ }
-  if (!res.ok || !out || !out.ok) throw new Error((out && out.error) || `อ่านค่าไม่สำเร็จ (${res.status})`);
-  const values = {};
-  const okKeys = new Set(targets.map(t => t.key));
-  Object.entries(out.values || {}).forEach(([k, v]) => {
-    const t = String(v ?? "").trim().replace(",", ".");
-    if (okKeys.has(k) && t !== "" && Number.isFinite(Number(t))) values[k] = t;
-  });
-  return { values, readings: Array.isArray(out.readings) ? out.readings : [], readable: out.readable !== false, note: out.note || "", model: out.model || "" };
-}
-
 // photos: array saved on the record. onChange(newArray). onBusyChange(bool)
 // lets the form block "บันทึก" while an upload is still running.
-export function DailyPhotos({ photos = [], onChange, equip, recorder = "", onBusyChange, readTargets = [], currentValues = {}, aiReadings = {}, onApplyReading }) {
+export function DailyPhotos({ photos = [], onChange, equip, recorder = "", onBusyChange }) {
   const inputRef = useRef(null);
   const [pending, setPending] = useState([]); // { tmpId, preview, error }
-  const [reads, setReads] = useState({});     // fileId → { status, values, readings, note, model, error }
-  const canRead = readTargets.length > 0 && !!onApplyReading;
-  const curRef = useRef(currentValues);
-  curRef.current = currentValues;
-
-  async function runRead(fileId) {
-    if (!canRead || !fileId) return;
-    setReads(r => ({ ...r, [fileId]: { status: "reading" } }));
-    try {
-      const out = await readPhoto(fileId, readTargets, equip);
-      setReads(r => ({ ...r, [fileId]: { status: "done", ...out } }));
-      // Fill the value in straight away when that field is still empty; a
-      // value the user already typed is never overwritten (they get the
-      // "ใส่ค่านี้" button instead). Nothing is saved until "บันทึก".
-      const cur = curRef.current || {};
-      const empty = readTargets.filter(t => out.values[t.key] != null && String(cur[t.key] ?? "").trim() === "");
-      if (empty.length) {
-        const at = new Date().toISOString();
-        onApplyReading(Object.fromEntries(empty.map(t => [t.key, { value: out.values[t.key], fileId, model: out.model || "", at, auto: true }])));
-      }
-    } catch (err) {
-      setReads(r => ({ ...r, [fileId]: { status: "error", error: err.message || "อ่านค่าไม่สำเร็จ" } }));
-    }
-  }
-  const applyValues = (fileId, entries) => {
-    const rd = reads[fileId] || {};
-    const at = new Date().toISOString();
-    onApplyReading(Object.fromEntries(entries.map(([k, v]) => [k, { value: v, fileId, model: rd.model || "", at }])));
-  };
   const configured = !!PHOTO_UPLOAD_URL;
   const list = Array.isArray(photos) ? photos : [];
   const full = list.length + pending.filter(p => !p.error).length >= MAX_PHOTOS;
@@ -180,7 +132,6 @@ export function DailyPhotos({ photos = [], onChange, equip, recorder = "", onBus
         notFresh, by: recorder,
       };
       onChange([...(listRef.current || []), rec]);
-      if (canRead) runRead(out.id);
       setPending(p => { const n = p.filter(x => x.tmpId !== tmpId); setBusy(n); return n; });
     } catch (err) {
       setPending(p => { const n = p.map(x => x.tmpId === tmpId ? { ...x, error: err.message || "อัปโหลดไม่สำเร็จ" } : x); setBusy(n); return n; });
@@ -228,61 +179,6 @@ export function DailyPhotos({ photos = [], onChange, equip, recorder = "", onBus
           </button>
         )}
       </div>
-      {canRead && list.length > 0 && (
-        <div style={{ marginTop: 8, display: "grid", gap: 6 }}>
-          {list.map((p, i) => {
-            const rd = reads[p.fileId];
-            const box = { border: "1px solid var(--line, #D9E1EA)", borderRadius: 10, padding: "8px 10px", background: "#F8FAFD", fontSize: 12.5 };
-            const label = `รูปที่ ${i + 1}`;
-            if (!rd) return (
-              <div key={p.fileId || i} style={{ ...box, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                <span style={{ color: "var(--muted, #5B6675)" }}>{label}</span>
-                <button type="button" onClick={() => runRead(p.fileId)} style={readBtn}><ScanLine size={13} /> อ่านค่าจากรูป</button>
-              </div>
-            );
-            if (rd.status === "reading") return <div key={p.fileId || i} style={{ ...box, color: "var(--primary, #1F5FA8)" }}>{label}: กำลังอ่านค่าจากรูป…</div>;
-            if (rd.status === "error") return (
-              <div key={p.fileId || i} style={{ ...box, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, color: "#B03A2E" }}>
-                <span>{label}: {rd.error}</span>
-                <button type="button" onClick={() => runRead(p.fileId)} style={readBtn}>ลองอีกครั้ง</button>
-              </div>
-            );
-            const entries = readTargets.filter(t => rd.values[t.key] != null).map(t => [t.key, rd.values[t.key]]);
-            const notApplied = entries.filter(([k, v]) => String(currentValues[k] ?? "") !== String(v));
-            return (
-              <div key={p.fileId || i} style={box}>
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: entries.length ? 6 : 0 }}>
-                  <b style={{ fontWeight: 600 }}>{label}: ค่าที่อ่านได้จากรูป</b>
-                  {notApplied.length > 1 && <button type="button" onClick={() => applyValues(p.fileId, notApplied)} style={readBtn}>ใส่ทั้งหมด</button>}
-                </div>
-                {entries.length === 0 && (
-                  <div style={{ color: "#A86A00" }}>
-                    อ่านค่าไม่ได้{rd.note ? ` · ${rd.note}` : ""}{rd.readings.length ? ` · บนจอ: ${rd.readings.map(r => `${r.value}${r.unit ? " " + r.unit : ""}`).join(", ")}` : ""} — กรอกเองจากรูป
-                  </div>
-                )}
-                {entries.map(([k, v]) => {
-                  const t = readTargets.find(x => x.key === k);
-                  const cur = String(currentValues[k] ?? "");
-                  const applied = cur === String(v);
-                  const ai = aiReadings && aiReadings[k];
-                  const edited = !applied && ai && ai.fileId === p.fileId && String(ai.value) === String(v) && cur !== "";
-                  return (
-                    <div key={k} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "3px 0" }}>
-                      <span>{t.label}: <b style={{ fontFamily: "var(--font-mono, monospace)" }}>{v}</b>{t.unit ? ` ${t.unit}` : ""}</span>
-                      {applied ? <span style={{ color: "#1E8A57", fontWeight: 600 }}>{ai && ai.auto && ai.fileId === p.fileId ? "ใส่ให้แล้ว · ตรวจกับรูป" : "ใส่แล้ว"}</span>
-                        : <span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
-                            {edited && <span style={{ color: "#A86A00" }}>แก้เป็น {cur}</span>}
-                            <button type="button" onClick={() => applyValues(p.fileId, [[k, v]])} style={readBtn}>ใส่ค่านี้</button>
-                          </span>}
-                    </div>
-                  );
-                })}
-                {rd.note && entries.length > 0 && <div style={{ color: "var(--muted, #5B6675)", marginTop: 4 }}>{rd.note}</div>}
-              </div>
-            );
-          })}
-        </div>
-      )}
       <input ref={inputRef} type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={onPick} />
       {!configured && (
         <div style={{ fontSize: 11.5, color: "var(--muted, #5B6675)", marginTop: 6 }}>ยังไม่ได้ตั้งค่าที่เก็บรูป (ผู้ดูแลระบบต้องใส่ลิงก์ Apps Script ใน Vercel ก่อน)</div>
@@ -290,8 +186,6 @@ export function DailyPhotos({ photos = [], onChange, equip, recorder = "", onBus
     </div>
   );
 }
-
-const readBtn = { display: "inline-flex", alignItems: "center", gap: 4, border: "1px solid var(--primary, #1F5FA8)", color: "var(--primary, #1F5FA8)", background: "#fff", borderRadius: 8, padding: "4px 10px", fontSize: 12, fontWeight: 600, cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap" };
 
 // Small "📷 n" marker for lists.
 export function PhotoCount({ photos }) {
