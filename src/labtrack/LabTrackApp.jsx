@@ -4231,41 +4231,6 @@ function CheckPointsMini({ c }) {
 }
 // Blank entry shape for a fresh pH/EC daily check — mirrors the blank scale
 // entry created alongside it in EquipmentDetail's "Daily check" button.
-// Fields that the AI photo reader may fill, per daily-check form type.
-// path = where the value lives on the record.
-function meterReadTargets(equip, f) {
-  const t = equip?.type;
-  if (t === "pH Meter") return PH_POINTS.map(p => ({ key: p.key, label: p.label, unit: "pH", nominal: p.standard, path: ["phReadings", p.key] }));
-  if (t === "EC Meter") return [{ key: "ecReading", label: "ค่าที่อ่านได้", unit: "µS/cm", nominal: Number(f.ecStandard) || null, path: ["ecReading"] }];
-  if (t === "Polarimeter") return [{ key: "polarimeterReading", label: "ค่าที่อ่านได้", unit: "°Z", path: ["polarimeterReading"] }];
-  if (t === "Oven") return [{ key: "ovenReading", label: "อุณหภูมิที่อ่านได้", unit: "°C", path: ["ovenReading"] }];
-  if (t === "Refractometer") return [{ key: "brixReading", label: "%Brix วัดได้จริง", unit: "%Brix", nominal: 20, path: ["brixReading"] }];
-  if (t === "Cooling Bath") return [{ key: "coolingBathReading", label: "ค่าจากเทอร์โมมิเตอร์", unit: "°C", path: ["coolingBathReading"] }];
-  if (t === "เครื่องควบคุมความชื้น" && !isSilicaCheck(equip)) return [{ key: "humidityReading", label: "ความชื้นสัมพัทธ์", unit: "%RH", path: ["humidityReading"] }];
-  if (t === ROOM_ENV_TYPE) return [
-    { key: "roomTempReading", label: "อุณหภูมิห้อง", unit: "°C", path: ["roomTempReading"] },
-    { key: "roomRhReading", label: "ความชื้นสัมพัทธ์", unit: "%RH", path: ["roomRhReading"] },
-  ];
-  return [];
-}
-const readAtPath = (obj, path) => path.reduce((o, k) => (o == null ? undefined : o[k]), obj);
-function writeAtPath(obj, path, value) {
-  if (path.length === 1) return { ...obj, [path[0]]: value };
-  return { ...obj, [path[0]]: writeAtPath(obj[path[0]] || {}, path.slice(1), value) };
-}
-// Apply AI-read values (from DailyPhotos) to a form state and remember what
-// the AI read, so the record keeps both the AI value and the saved value.
-function applyAiReadings(prev, targets, picked) {
-  let next = { ...prev, aiReadings: { ...(prev.aiReadings || {}) } };
-  Object.entries(picked).forEach(([k, meta]) => {
-    const t = targets.find(x => x.key === k);
-    if (!t) return;
-    next = writeAtPath(next, t.path, String(meta.value));
-    next.aiReadings[k] = meta;
-  });
-  return next;
-}
-
 function blankMeterCheckEntry(equipmentId) {
   return {
     id: uid(), equipmentId, date: todayISO(), time: new Date().toTimeString().slice(0, 5),
@@ -4306,7 +4271,6 @@ function MeterCheckForm({ entry, equip, certificates = [], isExisting = false, c
     : METER_PREUSE_ITEMS;
   const [f, setF] = useState(() => ({ ...blankMeterCheckEntry(entry?.equipmentId), ...entry }));
   const [photoBusy, setPhotoBusy] = useState(false);
-  const readTargets = meterReadTargets(equip, f);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const setPh = (key) => (e) => setF({ ...f, phReadings: { ...f.phReadings, [key]: e.target.value } });
   const setPreUse = (key) => (v) => setF({ ...f, preUse: { ...f.preUse, [key]: v } });
@@ -4360,10 +4324,7 @@ function MeterCheckForm({ entry, equip, certificates = [], isExisting = false, c
         <Field label="เวลา"><input type="time" style={S.input} value={f.time} onChange={set("time")} /></Field>
         <Field label="รูปถ่ายหลักฐาน (ถ้ามี)" full plain>
           <DailyPhotos photos={f.photos} equip={equip} recorder={f.checkedBy || currentDisplayName}
-            onChange={(photos) => setF(prev => ({ ...prev, photos }))} onBusyChange={setPhotoBusy}
-            readTargets={readTargets} aiReadings={f.aiReadings}
-            currentValues={Object.fromEntries(readTargets.map(t => [t.key, readAtPath(f, t.path) ?? ""]))}
-            onApplyReading={(picked) => setF(prev => applyAiReadings(prev, readTargets, picked))} />
+            onChange={(photos) => setF(prev => ({ ...prev, photos }))} onBusyChange={setPhotoBusy} />
         </Field>
         {(calOverdue || calBad) && (
           <div style={{ gridColumn: "1 / -1", fontSize: 12.5, color: "var(--ink)", background: "#FFF8EC", border: "1px solid #F3DDB5", borderRadius: 8, padding: "8px 10px", display: "flex", gap: 6, alignItems: "flex-start" }}>
@@ -9976,7 +9937,6 @@ function DailyCheckForm({ entry, scale, isExisting = false, canApprove = false, 
   const setWeight = (key) => (e) => setF({ ...f, weights: { ...f.weights, [key]: e.target.value } });
 
   const weightRows = computeWeightResults(f.weights, scale, f.date);
-  const readTargets = weightRows.map(r => ({ key: r.key, label: r.label, unit: "g", nominal: r.standard, path: ["weights", r.key] }));
   const tolDec = weightRows.some(r => r.criteria) ? 4 : Math.max(2, ((String(scaleWeightTol(scale) ?? "").split(".")[1]) || "").length);
   const critRow = weightRows.find(r => r.criteria);
   const critNote = critRow ? { ...critRow.criteria, text: weightRows.filter(r => r.criteria).map(r => `${r.standard} g ± ${r.criteria.tol}`).join(" · ") } : null;
@@ -9998,10 +9958,7 @@ function DailyCheckForm({ entry, scale, isExisting = false, canApprove = false, 
         <Field label="เวลา"><input type="time" style={S.input} value={f.time} onChange={set("time")} /></Field>
         <Field label="รูปถ่ายหลักฐาน (ถ้ามี)" full plain>
           <DailyPhotos photos={f.photos} equip={scale} recorder={f.checkedBy || currentDisplayName}
-            onChange={(photos) => setF(prev => ({ ...prev, photos }))} onBusyChange={setPhotoBusy}
-            readTargets={readTargets} aiReadings={f.aiReadings}
-            currentValues={Object.fromEntries(readTargets.map(t => [t.key, readAtPath(f, t.path) ?? ""]))}
-            onApplyReading={(picked) => setF(prev => applyAiReadings(prev, readTargets, picked))} />
+            onChange={(photos) => setF(prev => ({ ...prev, photos }))} onBusyChange={setPhotoBusy} />
         </Field>
 
         <Field label="สภาพทั่วไป" plain>
