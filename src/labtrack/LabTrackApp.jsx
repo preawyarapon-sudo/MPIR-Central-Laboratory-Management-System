@@ -4328,11 +4328,13 @@ function MeterCheckForm({ entry, equip, certificates = [], isExisting = false, c
       <div style={S.formGrid} className="ltFormGrid">
         <Field label="วันที่"><input type="date" style={S.input} value={f.date} onChange={set("date")} /></Field>
         <Field label="เวลา"><input type="time" style={S.input} value={f.time} onChange={set("time")} /></Field>
+        {(PHOTO_UPLOAD_URL || (Array.isArray(f.photos) && f.photos.length > 0)) && (
         <Field label={PHOTO_UPLOAD_URL && !isExisting ? "รูปถ่ายหลักฐาน *" : "รูปถ่ายหลักฐาน"} full plain>
           <DailyPhotos photos={f.photos} equip={equip} recorder={f.checkedBy || currentDisplayName}
             onChange={(photos) => setF(prev => ({ ...prev, photos }))} onBusyChange={setPhotoBusy} />
           {photoMissing && <div style={{ color: "#B03A2E", fontSize: 12.5, marginTop: 6 }}>ต้องถ่ายรูปอย่างน้อย 1 รูปจึงจะบันทึกได้</div>}
         </Field>
+        )}
         {(calOverdue || calBad) && (
           <div style={{ gridColumn: "1 / -1", fontSize: 12.5, color: "var(--ink)", background: "#FFF8EC", border: "1px solid #F3DDB5", borderRadius: 8, padding: "8px 10px", display: "flex", gap: 6, alignItems: "flex-start" }}>
             <FileWarning size={14} color="var(--amber)" style={{ flexShrink: 0, marginTop: 1 }} />
@@ -9964,11 +9966,13 @@ function DailyCheckForm({ entry, scale, isExisting = false, canApprove = false, 
       <div style={S.formGrid} className="ltFormGrid">
         <Field label="วันที่"><input type="date" style={S.input} value={f.date} onChange={set("date")} /></Field>
         <Field label="เวลา"><input type="time" style={S.input} value={f.time} onChange={set("time")} /></Field>
+        {(PHOTO_UPLOAD_URL || (Array.isArray(f.photos) && f.photos.length > 0)) && (
         <Field label={PHOTO_UPLOAD_URL && !isExisting ? "รูปถ่ายหลักฐาน *" : "รูปถ่ายหลักฐาน"} full plain>
           <DailyPhotos photos={f.photos} equip={scale} recorder={f.checkedBy || currentDisplayName}
             onChange={(photos) => setF(prev => ({ ...prev, photos }))} onBusyChange={setPhotoBusy} />
           {photoMissing && <div style={{ color: "#B03A2E", fontSize: 12.5, marginTop: 6 }}>ต้องถ่ายรูปอย่างน้อย 1 รูปจึงจะบันทึกได้</div>}
         </Field>
+        )}
 
         <Field label="สภาพทั่วไป" plain>
           <SegToggle
