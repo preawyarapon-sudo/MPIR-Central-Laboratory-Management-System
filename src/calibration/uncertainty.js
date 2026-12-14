@@ -84,7 +84,117 @@ export function resolutionOf(t, T, equipment = []) {
   const e = equipment.find(x => x.id === t?.instrumentId);
   return num(t?.res) ?? num(e?.resolution) ?? DEFAULT_RES[T.key];
 }
+/* ---------------- MPIR-WI-008 แก้ไขครั้งที่ 04 (GUM, absolute) ----------------
+   Reports created from now on carry method = METHOD_V2. Reports saved before
+   keep the earlier relative calculation (calcReportV1) so signed figures
+   never change.
+     Type A : uA = s / √n          s from the repeats (10 per WI), n = results
+                                    averaged for a routine report (1 = single)
+              ν_A = repeats − 1
+              check s ≤ sr = r/2.8 (ICUMSA GS5-1 §11: r = 0.4 °Z sucrose,
+              0.5 g/100 g dry substance; fibre has no r)
+     Type B : certificate u = U/k, or without one u = a/√3 with the ICUMSA
+              GS5-1 §7 figure (Polarimeter 0.03 °Z, Refractometer 0.05 g/100 g,
+              balance a = 0.05 g); ν = ∞. Every u is in the unit of the result:
+              the balance u (g) is carried into g/100 g through
+              F = 100(M2 − M0)/M1.
+     uc = √(uA² + uB²) · ν_eff = uc⁴ / (uA⁴/ν_A) (truncated)
+     k = 2 if ν_eff > 100, else t(95.45 %, ν_eff) · U = k·uc, 2 significant
+     figures (rounded up so U is never understated)                       */
+export const METHOD_V2 = "WI-008r4";
+export const V2_REPEATS = 10;
+export const isV2 = (rep) => rep?.method === METHOD_V2;
+const SPEC_A = { brix: 0.05, pol: 0.03, fiber: 0.05 };          // ICUMSA GS5-1 §7 (fibre: balance, g)
+const R_LIMIT = { brix: 0.5, pol: 0.4 };                         // ICUMSA GS5-1 §11
+const R_RANGE = { brix: [13, 17], pol: [10, 15] };
+export const UNIT_V2 = { brix: "g/100 g", pol: "°Z", fiber: "g/100 g" };
+export const instUnitV2 = (T) => (T.key === "brix" ? "g/100 g" : T.instUnit);
+// Student t, two-sided coverage p (GUM table G.2), via the regularized incomplete beta.
+function lgam(x) {
+  const c = [76.18009172947146, -86.50532032941677, 24.01409824083091, -1.231739572450155, 0.1208650973866179e-2, -0.5395239384953e-5];
+  let y = x, tmp = x + 5.5; tmp -= (x + 0.5) * Math.log(tmp); let ser = 1.000000000190015;
+  for (const ci of c) ser += ci / ++y;
+  return -tmp + Math.log(2.5066282746310005 * ser / x);
+}
+function betacf(a, b, x) {
+  let qab = a + b, qap = a + 1, qam = a - 1, c = 1, d = 1 - qab * x / qap;
+  if (Math.abs(d) < 1e-30) d = 1e-30; d = 1 / d; let h = d;
+  for (let m = 1; m <= 200; m++) {
+    const m2 = 2 * m; let aa = m * (b - m) * x / ((qam + m2) * (a + m2));
+    d = 1 + aa * d; if (Math.abs(d) < 1e-30) d = 1e-30; c = 1 + aa / c; if (Math.abs(c) < 1e-30) c = 1e-30; d = 1 / d; h *= d * c;
+    aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2));
+    d = 1 + aa * d; if (Math.abs(d) < 1e-30) d = 1e-30; c = 1 + aa / c; if (Math.abs(c) < 1e-30) c = 1e-30; d = 1 / d;
+    const del = d * c; h *= del; if (Math.abs(del - 1) < 1e-12) break;
+  }
+  return h;
+}
+function ibeta(a, b, x) {
+  if (x <= 0) return 0; if (x >= 1) return 1;
+  const bt = Math.exp(lgam(a + b) - lgam(a) - lgam(b) + a * Math.log(x) + b * Math.log(1 - x));
+  return x < (a + 1) / (a + b + 2) ? bt * betacf(a, b, x) / a : 1 - bt * betacf(b, a, 1 - x) / b;
+}
+// two-sided tail probability of |T| > t with ν degrees of freedom
+const tTail = (t, nu) => ibeta(nu / 2, 0.5, nu / (nu + t * t));
+export function tFactor(nu, p = 0.9545) {
+  if (!Number.isFinite(nu) || nu > 100) return 2;
+  let lo = 1, hi = 300;
+  for (let i = 0; i < 100; i++) { const mid = (lo + hi) / 2; if (tTail(mid, nu) > 1 - p) lo = mid; else hi = mid; }
+  return (lo + hi) / 2;
+}
+// U to 2 significant figures, rounded up; returns { v, dec }
+export function roundSig2Up(x) {
+  if (x == null || !(x > 0)) return { v: x, dec: 2 };
+  const dec = 1 - Math.floor(Math.log10(x)), f = 10 ** dec;
+  return { v: Math.ceil(x * f - 1e-9) / f, dec: Math.max(0, dec) };
+}
+function typeBV2(T, t, certificates, level) {
+  if ((t.source || "cert") === "spec") {
+    const a = SPEC_A[T.key];
+    return { u: a / Math.sqrt(3), spec: true, a, text: `ไม่มีใบรับรอง · ข้อกำหนดเครื่องมือ ICUMSA GS5-1 ข้อ 7: a = ${a} ${instUnitV2(T)} → u = a/√3` };
+  }
+  return typeB(t, certificates, level);
+}
+function calcReportV2(rep, certificates, equipment = []) {
+  const out = {};
+  for (const T of TESTS) {
+    const t = rep[T.key] || {};
+    const A0 = stats(t.readings);
+    const nR = Math.max(1, Math.round(num(t.nRoutine) || 1));
+    const uA = A0.sd == null ? null : A0.sd / Math.sqrt(nR);
+    const nuA = A0.n > 1 ? A0.n - 1 : null;
+    const A = { ...A0, nR, uA, nuA };
+    let level = A.mean ?? null, extra = {};
+    if (T.key === "fiber") { const M1 = num(t.m1) || 200; extra = { M1 }; level = M1; }
+    const B = typeBV2(T, t, certificates, level);
+    let uB = null;
+    if (B) {
+      if (T.key === "fiber") {
+        const F = A.mean ?? 0, m = extra.M1;
+        uB = Math.sqrt((100 / m * B.u) ** 2 + (F / m * B.u) ** 2 + (100 / m * B.u) ** 2);
+      } else uB = B.u;
+    }
+    const uc = uA != null && uB != null ? Math.sqrt(uA ** 2 + uB ** 2) : null;
+    const nuEffRaw = uc != null && nuA ? (uA > 0 ? uc ** 4 / (uA ** 4 / nuA) : Infinity) : null;
+    const nuEff = nuEffRaw == null ? null : Number.isFinite(nuEffRaw) ? Math.floor(nuEffRaw + 1e-9) : Infinity;
+    const k = nuEff == null ? null : tFactor(nuEff);
+    const kShow = k == null ? null : Math.round(k * 100) / 100;
+    const U = uc == null ? null : kShow * uc;
+    const R2 = roundSig2Up(U);
+    let rCheck = null;
+    if (R_LIMIT[T.key] != null && A.sd != null) {
+      const sr = R_LIMIT[T.key] / 2.8, [lo, hi] = R_RANGE[T.key];
+      rCheck = { r: R_LIMIT[T.key], sr, pass: A.sd <= sr + 1e-12, inRange: A.mean >= lo && A.mean <= hi, range: [lo, hi] };
+    }
+    const missing = [A.n < V2_REPEATS ? `ค่าทดสอบซ้ำ ${V2_REPEATS} ครั้ง (มี ${A.n})` : "", !B ? "ใบรับรอง หรือเลือกใช้ข้อกำหนดเครื่องมือ" : ""].filter(Boolean);
+    out[T.key] = { T, v2: true, unit: UNIT_V2[T.key], A, B, uB, uc, nuEff, k: kShow, U, Ur: R2.v, dec: R2.dec,
+      decX: Math.max(R2.dec, 0), level, rCheck, ...extra, complete: uc != null && missing.length === 0, missing };
+  }
+  return out;
+}
 export function calcReport(rep, certificates, equipment = []) {
+  return isV2(rep) ? calcReportV2(rep, certificates, equipment) : calcReportV1(rep, certificates, equipment);
+}
+function calcReportV1(rep, certificates, equipment = []) {
   const out = {};
   const brixS = stats(rep.brix?.readings);
   const r3 = 2 * Math.sqrt(3);
@@ -191,6 +301,7 @@ export function referencesOf(rep) {
 const longDate = (iso) => { if (!iso) return ""; const d = new Date(iso + "T00:00:00"); return isNaN(d) ? iso : d.toLocaleDateString("th-TH", { day: "numeric", month: "long", year: "numeric" }); };
 
 export function lf069Html(rep, certificates, equipment) {
+  if (isV2(rep)) return lf069HtmlV2(rep, certificates, equipment);
   const R = calcReport(rep, certificates, equipment);
   const b = R.brix, p = R.pol, fb = R.fiber;
   const year = rep.year || beYear(rep.reportDate);
@@ -312,6 +423,10 @@ ${fishbone(FISHBONES.fiber)}
 <table class="sig"><tr>${sig("จัดทำโดย")}${sig("อนุมัติโดย")}</tr>
 <tr><td><u>วันที่</u></td><td><u>วันที่</u></td></tr></table>`);
 
+  return lf069Shell(year, p1 + p2 + p3 + p4 + p5 + p6);
+}
+
+function lf069Shell(year, PAGES) {
   return `<!doctype html><html><head><meta charset="utf-8"><title>LF-069 ประจำปี ${esc(year)}</title>
 <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;700&display=swap" rel="stylesheet">
 <style>@page{size:A4;margin:0}*{box-sizing:border-box}body{font-family:Sarabun,sans-serif;font-size:9.3pt;color:#000;margin:0;line-height:1.45}
@@ -330,8 +445,117 @@ table{border-collapse:collapse}.t{margin:3pt 0 5pt 6mm;width:calc(100% - 6mm)}.t
 .frac{display:inline-flex;flex-direction:column;align-items:center;vertical-align:middle}.frac span:first-child{border-bottom:.6pt solid #000;padding:0 3pt}
 .sig{width:84%;margin:26pt 0 0 6mm}.sig td{border:.6pt solid #000;width:50%;padding:3pt 6pt;vertical-align:top}.sig .sg{height:26pt}.sig tr:last-child td{height:30pt}.sig .nm{text-align:center}
 .nt{margin-top:16pt;font-size:7.6pt;color:#333}</style></head><body>
-${p1}${p2}${p3}${p4}${p5}${p6}
+${PAGES}
 <script>document.fonts.ready.then(function(){setTimeout(function(){window.print()},300)});</script></body></html>`;
+}
+
+export const LF069_DOC_V2 = { code: "MPIR-LF-069", rev: "02" };
+const FISHBONES_V2 = {
+  brix: { ...FISHBONES.brix, effect: "Brix (g/100 g)" },
+  pol: { effect: "Pol (°Z)", top: [{ name: "Pol Reading (°Z)", sub: ["Calibration"] }], bottom: [{ name: "Repeatability", sub: [] }] },
+  fiber: { ...FISHBONES.fiber, effect: "Fibre (g/100 g)" },
+};
+function lf069HtmlV2(rep, certificates, equipment) {
+  const R = calcReport(rep, certificates, equipment);
+  const b = R.brix, p = R.pol, fb = R.fiber;
+  const year = rep.year || beYear(rep.reportDate);
+  const TOT = 6;
+  const page = (n, body) => `<section class="pg"><div class="hd"><img src="${LOGO_DATA_URI}" alt="MITR PHOL"><span class="code">${LF069_DOC_V2.code} Rev.${LF069_DOC_V2.rev} Page <b>${n}</b> of ${TOT}</span><div class="ttl">รายงานผลการประเมินความไม่แน่นอนของการวัด</div></div><div class="box">${body}</div></section>`;
+  const refs = referencesOf(rep);
+  const f2 = (x) => fmt(x, 2);
+  const nuTxt = (r) => r.nuEff == null ? "–" : Number.isFinite(r.nuEff) ? String(r.nuEff) : "∞";
+  const UrTxt = (r) => fmt(r.Ur, r.dec);
+  const readRows = (cols) => {
+    const n = Math.max(...cols.map(c => c.A.n), 0);
+    return Array.from({ length: n }, (_, i) => `<tr><td>${i + 1}</td>${cols.map(c => `<td>${esc(c.A.x[i] ?? "")}</td>`).join("")}</tr>`).join("")
+      + `<tr><td class="l">ค่าเฉลี่ย (x̄)</td>${cols.map(c => `<td>${f2(c.A.mean)}</td>`).join("")}</tr>`
+      + `<tr><td class="l">s</td>${cols.map(c => `<td>${f4(c.A.sd)}</td>`).join("")}</tr>`
+      + (cols.some(c => c.rCheck) ? `<tr><td class="l">sr = r/2.8 (ICUMSA GS5-1)</td>${cols.map(c => `<td>${c.rCheck ? `${f4(c.rCheck.sr)} · ${c.rCheck.pass ? "ผ่าน" : "ไม่ผ่าน"}` : "–"}</td>`).join("")}</tr>` : "");
+  };
+  const bSrc = (r, name) => !r.B ? `${name}: –` : r.B.spec
+    ? `${name}: ไม่มีใบรับรอง ใช้ข้อกำหนดเครื่องมือ a = ${r.B.a} ${instUnitV2(r.T)} → u = a/√3 = ${f4(r.B.u)} ${instUnitV2(r.T)}`
+    : `${name}: ${esc(r.B.certNo ? `ใบรับรอง ${r.B.certNo}` : (r.B.text || "ใบรับรอง"))} U = ${esc(r.B.U)}, k = ${esc(r.B.k)} → u = U/k = ${f4(r.B.u)} ${instUnitV2(r.T)}`;
+  const summary = (cols, names) => `<table class="t"><tr><th style="width:40%">หัวข้อ</th>${names.map(n => `<th>${n}</th>`).join("")}<th style="width:22%">หมายเหตุ</th></tr>
+<tr><td class="l">1 Standard Uncertainty of Component</td>${cols.map(() => "<td></td>").join("")}<td></td></tr>
+<tr><td class="l i">1.1 Type A: uA = s/√n</td>${cols.map(c => `<td>${f4(c.A.uA)}</td>`).join("")}<td class="l">ทดสอบซ้ำ ${cols[0].A.n} ครั้ง, n = ${cols[0].A.nR}</td></tr>
+<tr><td class="l i">1.2 Type B: เครื่องมือ</td>${cols.map(c => `<td>${f4(c.uB)}</td>`).join("")}<td class="l">ν = ∞</td></tr>
+<tr><td class="l">2. Combined Uncertainty: uc</td>${cols.map(c => `<td>${f4(c.uc)}</td>`).join("")}<td></td></tr>
+<tr><td class="l">3. องศาอิสระมีผล ν_eff / ค่า k</td>${cols.map(c => `<td>${nuTxt(c)} / ${c.k == null ? "–" : fmt(c.k, 2)}</td>`).join("")}<td class="l">Welch–Satterthwaite, 95.45%</td></tr>
+<tr><td class="l">4. Expanded Uncertainty: U = k × uc</td>${cols.map(c => `<td>${f4(c.U)} → <b>${UrTxt(c)}</b></td>`).join("")}<td class="l">2 หลักนัยสำคัญ (ปัดขึ้น)</td></tr></table>`;
+  const detail = (r, label) => `<table class="eq f">
+<tr><td>uA [${label}]</td><td>= ${f4(r.A.sd)} / √${r.A.nR} = ${f4(r.A.uA)}&nbsp;&nbsp;&nbsp;(ν_A = ${r.A.nuA ?? "–"})</td></tr>
+<tr><td>uB [${label}]</td><td>= ${f4(r.uB)} ${r.unit}</td></tr>
+<tr><td>uc [${label}]</td><td>= √[(${f4(r.A.uA)})² + (${f4(r.uB)})²] = ${f4(r.uc)}</td></tr>
+<tr><td>ν_eff</td><td>= uc⁴ / (uA⁴ / ν_A) = ${nuTxt(r)}&nbsp;&nbsp;→&nbsp;&nbsp;k = ${r.k == null ? "–" : fmt(r.k, 2)}</td></tr>
+<tr><td>U [${label}]</td><td>= ${r.k == null ? "–" : fmt(r.k, 2)} × ${f4(r.uc)} = ${f4(r.U)} ≈ <b>${UrTxt(r)} ${r.unit}</b></td></tr></table>`;
+  const ex = rep.example || {};
+  const exVal = (v, r) => `${num(v) != null ? fmt(num(v), r.dec) : fmt(r.A.mean, r.dec)} ± ${UrTxt(r)} ${r.unit} (k = ${r.k == null ? "–" : fmt(r.k, 2)}, ระดับความเชื่อมั่นประมาณ 95%)`;
+
+  const p1 = page(1, `<p class="yr">ประจำปี ${esc(year)}</p>
+<h3><span>1</span>วัตถุประสงค์</h3><p class="i1">${esc(rep.objective)}</p>
+<h3><span>2</span>ผู้ดำเนินการ:</h3>
+<p class="i1 blt">▪&nbsp;&nbsp;ทดสอบซ้ำ ตามวิธีวัดค่าองศาบริกซ์ (Brix) และโพลาไรเซชัน (Pol) ในตัวอย่างน้ำอ้อย และการวิเคราะห์ค่าเส้นใยไฟเบอร์ (Fibre) ในตัวอย่างชานอ้อยย่อย โดย เจ้าหน้าที่วิเคราะห์<br>ชื่อ ${esc(rep.testers || "..............................")}</p>
+<p class="i1 blt">▪&nbsp;&nbsp;ดูแลการทดสอบ และประเมินความไม่แน่นอนของการวัด โดย ${esc(rep.supervisorRole ?? "ผู้จัดการด้านวิชาการ")}<br>ชื่อ ${esc(rep.supervisor || "..............................")}</p>
+<h3><span>3</span>เอกสารอ้างอิง</h3>${refs.map(r => `<p class="i1">-&nbsp;&nbsp;${esc(r)}</p>`).join("")}
+<h3><span>4</span>ผลการประเมินความไม่แน่นอนของการวัด (MPIR-WI-008 แก้ไขครั้งที่ 04)</h3>
+<h4>4.1 ความไม่แน่นอนของวิธีวัดค่าองศาบริกซ์ (Brix) และโพลาไรเซชัน (Pol) ในตัวอย่างน้ำอ้อย</h4>
+<h5>4.1.1&nbsp;&nbsp;สมการ และแผนภูมิก้างปลา แสดงแหล่งที่มาของความไม่แน่นอนของการวัดค่าบริกซ์</h5>
+<div class="eqbox">บริกซ์ (g/100 g)&nbsp;&nbsp;&nbsp;&nbsp;= ค่าที่อ่านได้จากเครื่อง Refractometer</div>
+${fishbone(FISHBONES_V2.brix)}`);
+
+  const p2 = page(2, `<h5>4.1.2&nbsp;&nbsp;สมการ และแผนภูมิก้างปลา แสดงแหล่งที่มาของความไม่แน่นอนของการวัดค่าโพล</h5>
+<div class="eqbox">โพล (°Z)&nbsp;&nbsp;&nbsp;&nbsp;= ค่าที่อ่านได้จากเครื่อง Polarimeter (Polarimetric sucrose content, ICUMSA GS5-1)</div>
+${fishbone(FISHBONES_V2.pol)}
+<h5>4.1.3&nbsp;&nbsp;สรุปการคำนวณค่า Uncertainty ของค่าบริกซ์ และโพล</h5>
+${summary([b, p], ["Brix (g/100 g)", "Pol (°Z)"])}
+<h5>4.1.4&nbsp;&nbsp;แหล่งของ Uncertainty</h5>
+<table class="t w"><tr><th>Uncertainty Component</th><th>Source of Uncertainty</th></tr>
+<tr><td class="l">Type A: วิธีวิเคราะห์และผู้วิเคราะห์</td><td class="l">การวิเคราะห์ซ้ำ ${b.A.n} ครั้งภายใต้สภาวะเดียวกัน</td></tr>
+<tr><td class="l">Type B: เครื่องมือ</td><td class="l">Refractometer และ Polarimeter (ใบรับรองการสอบเทียบ หรือข้อกำหนดเครื่องมือ ICUMSA GS5-1 ข้อ 7)</td></tr></table>`);
+
+  const p3 = page(3, `<h5>4.1.5&nbsp;&nbsp;ผลการทดสอบซ้ำ</h5>
+<table class="t rd"><tr><th>ตัวอย่างซ้ำที่</th><th>Brix (g/100 g)</th><th>Pol (°Z)</th></tr>${readRows([b, p])}</table>
+<h5>4.1.6&nbsp;&nbsp;รายละเอียดการคำนวณ</h5>
+<p class="i3">- ${bSrc(b, "Refractometer")}</p>
+<p class="i3">- ${bSrc(p, "Polarimeter")}</p>
+${detail(b, "Brix")}${detail(p, "Pol")}
+<h5>4.1.7&nbsp;&nbsp;การรายงานผล พร้อมค่า Uncertainty</h5>
+<table class="eq f"><tr><td>Brix ในน้ำอ้อย</td><td>= ค่าที่ได้จากการตรวจทดสอบ ± ${UrTxt(b)} g/100 g (k = ${b.k == null ? "–" : fmt(b.k, 2)})</td></tr><tr><td>Pol ในน้ำอ้อย</td><td>= ค่าที่ได้จากการตรวจทดสอบ ± ${UrTxt(p)} °Z (k = ${p.k == null ? "–" : fmt(p.k, 2)})</td></tr></table>`);
+
+  const p4 = page(4, `<h4>4.2&nbsp;&nbsp;&nbsp;การหาค่าความไม่แน่นอนของการวัดไฟเบอร์ในชานอ้อยย่อย</h4>
+<h5>4.2.1&nbsp;&nbsp;สมการ</h5>
+<table class="eq"><tr><td>ไฟเบอร์ (g/100 g)</td><td>= 100 * <span class="frac"><span>M2 - M0</span><span>M1</span></span>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;โดยที่</td></tr></table>
+<p class="i3" style="margin-top:6pt">M0 = น้ำหนักภาชนะเปล่า</p>
+<p class="i3">M1 = น้ำหนักชานอ้อยย่อยก่อนอบ</p>
+<p class="i3">M2 = น้ำหนักชานอ้อยย่อยรวมกับน้ำหนักภาชนะเปล่า หลังอบ</p>
+<h5>4.2.2&nbsp;&nbsp;แผนภูมิก้างปลา แสดงแหล่งที่มาของความไม่แน่นอนของการวัด</h5>
+${fishbone(FISHBONES_V2.fiber)}
+<h5>4.2.3&nbsp;&nbsp;สรุปการคำนวณค่า Uncertainty</h5>
+${summary([fb], ["Fibre (g/100 g)"])}`);
+
+  const p5 = page(5, `<h5>4.2.4&nbsp;&nbsp;ผลการทดสอบซ้ำ</h5>
+<table class="t rd fb"><tr><th>ตัวอย่างซ้ำที่</th><th>ไฟเบอร์ (g/100 g)</th></tr>${readRows([fb])}</table>
+<h5>4.2.5&nbsp;&nbsp;รายละเอียดการคำนวณ</h5>
+<p class="i3">- ${bSrc(fb, "เครื่องชั่ง")}</p>
+<p class="i3">- แปลงเป็นหน่วยของผล (g/100 g) ตามสมการ 4.2.1 ซึ่งชั่ง 3 ครั้ง (M0, M1, M2) ที่ M1 = ${fmt(fb.M1, 0)} g: uB = ${f4(fb.uB)} g/100 g</p>
+${detail(fb, "Fibre")}
+<h5>4.2.6&nbsp;&nbsp;การรายงานผล พร้อมค่า Uncertainty</h5>
+<table class="eq f"><tr><td>ไฟเบอร์ในชานอ้อยย่อย</td><td>= ค่าที่ได้จากการตรวจทดสอบ ± ${UrTxt(fb)} g/100 g (k = ${fb.k == null ? "–" : fmt(fb.k, 2)})</td></tr></table>`);
+
+  const sig = (title) => `<td><u>${title}</u><div class="sg"></div><div class="nm">(${"&nbsp;".repeat(60)})</div></td>`;
+  const p6 = page(6, `<h3><span>5</span>สรุปผล</h3>
+<p class="i2">-&nbsp;&nbsp;Uncertainty ของการวิเคราะห์ค่าบริกซ์ (Brix) ในตัวอย่างน้ำอ้อย คือ ± ${UrTxt(b)} g/100 g (k = ${b.k == null ? "–" : fmt(b.k, 2)})</p>
+<p class="i2">-&nbsp;&nbsp;Uncertainty ของการวิเคราะห์ค่าโพล (Pol) ในตัวอย่างน้ำอ้อย คือ ± ${UrTxt(p)} °Z (k = ${p.k == null ? "–" : fmt(p.k, 2)})</p>
+<p class="i2">-&nbsp;&nbsp;Uncertainty ของการวิเคราะห์ค่าไฟเบอร์ (Fibre) ในตัวอย่างชานอ้อยย่อย คือ ± ${UrTxt(fb)} g/100 g (k = ${fb.k == null ? "–" : fmt(fb.k, 2)})</p>
+<p class="i2">-&nbsp;&nbsp;ทุกค่าที่ระดับความเชื่อมั่นประมาณ 95%</p>
+<h3 style="margin-top:22pt"><span>6</span>ตัวอย่างการรายงานผล</h3>
+<p class="i2">ผลวิเคราะห์ตัวอย่าง หมายเลข ${esc(ex.sampleNo || "0001")} รายงานดังนี้</p>
+<p class="i2">-&nbsp;&nbsp;ค่าบริกซ์ ${exVal(ex.brix, b)}</p>
+<p class="i2">-&nbsp;&nbsp;ค่าโพล ${exVal(ex.pol, p)}</p>
+<p class="i2">-&nbsp;&nbsp;ค่าไฟเบอร์ ${exVal(ex.fiber, fb)}</p>
+<table class="sig"><tr>${sig("จัดทำโดย")}${sig("อนุมัติโดย")}</tr>
+<tr><td><u>วันที่</u></td><td><u>วันที่</u></td></tr></table>`);
+  return lf069Shell(year, p1 + p2 + p3 + p4 + p5 + p6);
 }
 
 export function printLf069(rep, certificates, equipment) {
