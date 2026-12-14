@@ -5,7 +5,7 @@
 import { useState, useMemo } from "react";
 import { ChevronLeft, Plus, FileDown, Check, X, Pencil, Trash2, AlertTriangle } from "lucide-react";
 import { num, fmt, fmtDate, todayISO, beYear, mpirCodes } from "./calc.js";
-import { TESTS, calcReport, roundsFor, printLf069, DEFAULT_REPEATS, MIN_REPEATS, MAX_REPEATS, verifyRefOf } from "./uncertainty.js";
+import { TESTS, calcReport, roundsFor, printLf069, DEFAULT_REPEATS, MIN_REPEATS, MAX_REPEATS, verifyRefOf, METHOD_V2, V2_REPEATS, isV2, UNIT_V2 } from "./uncertainty.js";
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 const DEFAULT_OBJECTIVE = "ประเมินค่าความไม่แน่นอนของการวัดของเครื่องมือที่ใช้ตรวจทดสอบค่าบริกซ์และโพลในน้ำอ้อย และไฟเบอร์ในชานอ้อยย่อย";
@@ -26,14 +26,15 @@ function latestRoundKey(certificates, instrumentId, date) {
 export function newReport(prev, equipment, certificates, me) {
   const date = todayISO();
   const rep = {
-    id: uid(), reportDate: date, testDate: "", year: String(beYear(date)),
+    id: uid(), method: METHOD_V2, reportDate: date, testDate: "", year: String(beYear(date)),
     objective: prev?.objective || DEFAULT_OBJECTIVE, testers: prev?.testers || "", supervisor: prev?.supervisor || "", supervisorRole: prev?.supervisorRole || "ผู้จัดการด้านวิชาการ",
     sampleNote: "", references: prev?.references ? ownRefs(prev.references) : DEFAULT_REFS, preparedBy: me || "", example: {},
   };
   for (const T of TESTS) {
     const instrumentId = prev?.[T.key]?.instrumentId || guessInstrument(T, equipment);
-    rep[T.key] = { instrumentId, source: "cert", certKey: latestRoundKey(certificates, instrumentId, date),
-      readings: Array(DEFAULT_REPEATS).fill(""), ...(T.key === "fiber" ? { m1: prev?.fiber?.m1 || "200" } : {}) };
+    const certKey = latestRoundKey(certificates, instrumentId, date);
+    rep[T.key] = { instrumentId, source: certKey ? "cert" : "spec", certKey, nRoutine: prev?.[T.key]?.nRoutine || "1",
+      readings: Array(V2_REPEATS).fill(""), ...(T.key === "fiber" ? { m1: prev?.fiber?.m1 || "200" } : {}) };
   }
   return rep;
 }
@@ -92,6 +93,17 @@ export function UncertaintyList({ reports, certificates, equipment, onNew, onOpe
                 <button className="ca-icon" aria-label="ลบรายงาน" onClick={() => onDelete(rep)}><Trash2 size={15} /></button>
               </div>
             </div>
+            {isV2(rep) ? (
+            <div className="ca-scroll">
+              <table className="ca-table ca-num">
+                <thead><tr><th>รายการ</th><th>ซ้ำ</th><th>ค่าเฉลี่ย</th><th>s</th><th>uA</th><th>uB</th><th>uc</th><th>ν_eff</th><th>k</th><th>U</th><th>ค่าที่ใช้ ±</th></tr></thead>
+                <tbody>{TESTS.map(T => { const r = R[T.key]; return (
+                  <tr key={T.key}><td style={{ fontFamily: "inherit" }}>{T.label}</td><td>{r.A.n}</td><td>{fmt(r.A.mean, 2)}</td><td>{fmt(r.A.sd, 4)}</td><td>{fmt(r.A.uA, 4)}</td><td>{fmt(r.uB, 4)}</td><td>{fmt(r.uc, 4)}</td>
+                    <td>{r.nuEff == null ? "–" : Number.isFinite(r.nuEff) ? r.nuEff : "∞"}</td><td>{r.k == null ? "–" : fmt(r.k, 2)}</td><td>{fmt(r.U, 4)}</td>
+                    <td className="ca-strong">{r.complete ? `${fmt(r.Ur, r.dec)} ${r.unit}` : <span className="ca-warn">ขาด{r.missing.join(", ")}</span>}
+                      {r.rCheck && !r.rCheck.pass && <div className="ca-warn ca-small">s เกิน sr</div>}</td></tr>); })}</tbody>
+              </table>
+            </div>) : (
             <div className="ca-scroll">
               <table className="ca-table ca-num">
                 <thead><tr><th>รายการ</th><th>n</th><th>ค่าเฉลี่ย</th><th>RSD</th><th>u_c,rel</th><th>u_c</th><th>U (k=2)</th><th>ค่าที่ใช้ ±</th>{rep.paperU && <th>รายงานเดิม (กระดาษ)</th>}</tr></thead>
@@ -100,11 +112,12 @@ export function UncertaintyList({ reports, certificates, equipment, onNew, onOpe
                     <td className="ca-strong">{r.complete ? `${fmt(r.Ur, r.dec)} ${T.unit}` : <span className="ca-warn">ขาด{r.missing.join(", ")}</span>}</td>
                     {rep.paperU && <td className="ca-muted">{rep.paperU[T.short === "Fibre" ? "Fiber" : T.short] || "–"}</td>}</tr>); })}</tbody>
               </table>
-            </div>
+            </div>)}
           </section>
         );
       })}
-      <p className="ca-small ca-muted">วิธีคำนวณ (ค่าความไม่แน่นอนของเครื่องมือ · แบบสัมพัทธ์ทั้งชุด): ทุกองค์ประกอบหารด้วยค่าเฉลี่ย (u/x̄) ก่อนรวม — Calibration = (U ของใบรับรอง ÷ k)/x̄ (Pol แปลง °Z → %Pol ด้วย 26/(100ρ) · Fibre การชั่ง M0, M1, M2) · Repeatability = RSD/√m (m = จำนวนครั้งที่ทดสอบซ้ำ n) · u_c = √Σ(u/x̄)² × x̄ · U = 2u_c · ปัดขึ้นตามความละเอียดของผล</p>
+      <p className="ca-small ca-muted">วิธีคำนวณตาม MPIR-WI-008 แก้ไขครั้งที่ 04 (รายงานที่สร้างตั้งแต่ ธ.ค. 2569): uA = s/√n (n = จำนวนผลที่เฉลี่ยในงานประจำ) · uB = U/k ของใบรับรอง หรือ a/√3 ตามข้อกำหนดเครื่องมือ ICUMSA GS5-1 · uc = √(uA² + uB²) · k จาก ν_eff (Welch–Satterthwaite) · U = k·uc แสดง 2 หลักนัยสำคัญ (ปัดขึ้น)</p>
+      <p className="ca-small ca-muted">รายงานเดิมก่อนแก้ไข WI ยังคำนวณตามวิธีเดิม เพื่อไม่ให้ตัวเลขที่ลงนามแล้วเปลี่ยน — วิธีเดิม (ค่าความไม่แน่นอนของเครื่องมือ · แบบสัมพัทธ์ทั้งชุด): ทุกองค์ประกอบหารด้วยค่าเฉลี่ย (u/x̄) ก่อนรวม — Calibration = (U ของใบรับรอง ÷ k)/x̄ (Pol แปลง °Z → %Pol ด้วย 26/(100ρ) · Fibre การชั่ง M0, M1, M2) · Repeatability = RSD/√m (m = จำนวนครั้งที่ทดสอบซ้ำ n) · u_c = √Σ(u/x̄)² × x̄ · U = 2u_c · ปัดขึ้นตามความละเอียดของผล</p>
     </div>
   );
 }
@@ -113,6 +126,7 @@ export function UncertaintyList({ reports, certificates, equipment, onNew, onOpe
 export function UncertaintyEditor({ report, certificates, equipment, onCancel, onSave }) {
   const [d, setD] = useState(report);
   const [saving, setSaving] = useState(false);
+  const v2 = isV2(d), minRows = v2 ? V2_REPEATS : MIN_REPEATS, unitOf = (T) => (v2 ? UNIT_V2[T.key] : T.unit);
   const R = useMemo(() => calcReport(d, certificates, equipment), [d, certificates, equipment]);
   const set = (k) => (ev) => {
     const v = ev.target.value;
@@ -127,10 +141,10 @@ export function UncertaintyEditor({ report, certificates, equipment, onCancel, o
   // Card 2 = Brix + Pol, card 3 = Fibre; each grows on its own.
   // Pasting from Excel fills down (one column) or across (tab-separated).
   const GROUPS = [
-    { title: "ค่าที่วัดได้จากการทวนสอบเครื่องมือ — บริกซ์ และ โพล", tests: TESTS.filter(T => T.key !== "fiber"), cols: ["%Brix (บริกซ์)", "% Pol (โพล)"] },
-    { title: "ค่าที่วัดได้จากการทวนสอบเครื่องมือ — ไฟเบอร์", tests: TESTS.filter(T => T.key === "fiber"), cols: ["%ไฟเบอร์ในชานอ้อยย่อย"] },
+    { title: "ค่าที่วัดได้จากการทวนสอบเครื่องมือ — บริกซ์ และ โพล", tests: TESTS.filter(T => T.key !== "fiber"), cols: v2 ? ["Brix (g/100 g)", "Pol (°Z)"] : ["%Brix (บริกซ์)", "% Pol (โพล)"] },
+    { title: "ค่าที่วัดได้จากการทวนสอบเครื่องมือ — ไฟเบอร์", tests: TESTS.filter(T => T.key === "fiber"), cols: v2 ? ["ไฟเบอร์ (g/100 g)"] : ["%ไฟเบอร์ในชานอ้อยย่อย"] },
   ];
-  const rowsOf = (g) => Math.max(MIN_REPEATS, ...g.tests.map(T => (d[T.key]?.readings || []).length));
+  const rowsOf = (g) => Math.max(minRows, ...g.tests.map(T => (d[T.key]?.readings || []).length));
   function setCell(g, row, col, val) {
     const lines = String(val).replace(/\r/g, "").split("\n").filter((l, i, arr) => l.trim() !== "" || i < arr.length - 1);
     const grid = lines.length > 1 || /\t/.test(val) ? lines.map(l => l.split("\t")) : [[val]];
@@ -195,7 +209,7 @@ export function UncertaintyEditor({ report, certificates, equipment, onCancel, o
       <section key={g.title} className="ca-card ca-stack-sm">
         <div className="ca-sub-head ca-pad0" style={{ marginTop: 0 }}>
           <h2>{g.title}</h2>
-          <span className="ca-small ca-muted">ขั้นต่ำ {MIN_REPEATS} ซ้ำ · วางค่าจาก Excel ได้ทั้งคอลัมน์หรือทั้งตาราง</span>
+          <span className="ca-small ca-muted">{v2 ? `WI-008 กำหนด ${V2_REPEATS} ซ้ำ` : `ขั้นต่ำ ${MIN_REPEATS} ซ้ำ`} · วางค่าจาก Excel ได้ทั้งคอลัมน์หรือทั้งตาราง</span>
         </div>
         <div className="ca-scroll">
           <table className="ca-table ca-edit ca-reads" style={{ maxWidth: g.tests.length > 1 ? 520 : 340 }}>
@@ -213,7 +227,7 @@ export function UncertaintyEditor({ report, certificates, equipment, onCancel, o
         </div>
         <div className="ca-row ca-wrap">
           <button className="ca-btn" disabled={nRows >= MAX_REPEATS} onClick={() => resize(g, nRows + 1)}><Plus size={15} /> เพิ่มซ้ำ</button>
-          <button className="ca-btn" disabled={nRows <= MIN_REPEATS} onClick={() => resize(g, nRows - 1)}><X size={15} /> ลบซ้ำสุดท้าย</button>
+          <button className="ca-btn" disabled={nRows <= minRows} onClick={() => resize(g, nRows - 1)}><X size={15} /> ลบซ้ำสุดท้าย</button>
         </div>
       </section>); })}
 
@@ -222,7 +236,7 @@ export function UncertaintyEditor({ report, certificates, equipment, onCancel, o
         const rounds = t.instrumentId ? roundsFor(certificates, t.instrumentId, d.reportDate) : [];
         return (
           <section key={T.key} className="ca-card ca-stack-sm">
-            <h2>4.{T.key === "fiber" ? "2" : "1"} {T.label} <span className="ca-muted ca-small">({T.unit})</span></h2>
+            <h2>4.{T.key === "fiber" ? "2" : "1"} {T.label} <span className="ca-muted ca-small">({unitOf(T)})</span></h2>
             <div className="ca-grid3">
               <label className="ca-field"><span>{T.instLabel} ที่ใช้</span>
                 <select value={t.instrumentId || ""} onChange={ev => setT(T.key, { instrumentId: ev.target.value, certKey: latestRoundKey(certificates, ev.target.value, d.reportDate) })}>
@@ -231,8 +245,11 @@ export function UncertaintyEditor({ report, certificates, equipment, onCancel, o
               <label className="ca-field"><span>ค่า U จาก</span>
                 <select value={t.source || "cert"} onChange={ev => setT(T.key, { source: ev.target.value })}>
                   <option value="cert">ใบรับรองในระบบ</option><option value="manual">กรอกเอง (ใบรับรองไม่อยู่ในระบบ)</option>
+                  {v2 && <option value="spec">ไม่มีใบรับรอง — ใช้ข้อกำหนดเครื่องมือ (a/√3)</option>}
                 </select></label>
-              {(t.source || "cert") === "cert" ? (
+              {t.source === "spec" ? (
+                <p className="ca-small ca-muted" style={{ alignSelf: "end" }}>{r.B?.text}</p>
+              ) : (t.source || "cert") === "cert" ? (
                 <label className="ca-field"><span>ใบรับรอง</span>
                   <select value={t.certKey || ""} onChange={ev => setT(T.key, { certKey: ev.target.value })}>
                     <option value="">— เลือกใบรับรอง —</option>
@@ -246,11 +263,31 @@ export function UncertaintyEditor({ report, certificates, equipment, onCancel, o
                   <label className="ca-field ca-span2"><span>หมายเหตุที่มา</span><input value={t.manualNote || ""} onChange={ev => setT(T.key, { manualNote: ev.target.value })} /></label>
                 </div>
               )}
-              <label className="ca-field"><span>ตัวหาร m ของ RSD/√m</span><input value={t.mRep ?? ""} onChange={ev => setT(T.key, { mRep: ev.target.value })} inputMode="numeric" placeholder={`${r.A.n || "n"} (= จำนวนซ้ำ n)`} /></label>
+              {v2
+                ? <label className="ca-field"><span>n ในสูตร uA = s/√n (จำนวนผลที่เฉลี่ยเป็นค่ารายงานในงานประจำ)</span><input value={t.nRoutine ?? "1"} onChange={ev => setT(T.key, { nRoutine: ev.target.value })} inputMode="numeric" placeholder="1" /></label>
+                : <label className="ca-field"><span>ตัวหาร m ของ RSD/√m</span><input value={t.mRep ?? ""} onChange={ev => setT(T.key, { mRep: ev.target.value })} inputMode="numeric" placeholder={`${r.A.n || "n"} (= จำนวนซ้ำ n)`} /></label>}
               {T.key === "fiber" && <label className="ca-field"><span>น้ำหนักชานอ้อยย่อยก่อนอบ M1 (g) · WI: 200 ± 10</span><input value={t.m1 || ""} onChange={ev => setT(T.key, { m1: ev.target.value })} inputMode="decimal" /></label>}
             </div>
             {t.source === "cert" && t.instrumentId && !rounds.length && <p className="ca-warn">เครื่องนี้ยังไม่มีใบรับรองในระบบ — บันทึกรอบสอบเทียบก่อน หรือเลือก “กรอกเอง”</p>}
 
+            {v2 ? (<>
+            <div className="ca-scroll">
+              <table className="ca-table ca-num ca-calcbox">
+                <thead><tr><th>ซ้ำ</th><th>ค่าเฉลี่ย x̄</th><th>s</th><th>uA = s/√{r.A.nR}</th><th>ν_A</th><th>uB ({r.unit})</th><th>uc = √(uA² + uB²)</th><th>ν_eff</th><th>k</th><th>U = k·uc</th><th>ค่าที่ใช้ ±</th></tr></thead>
+                <tbody><tr><td>{r.A.n}</td><td>{fmt(r.A.mean, 2)}</td><td>{fmt(r.A.sd, 4)}</td><td>{fmt(r.A.uA, 4)}</td><td>{r.A.nuA ?? "–"}</td><td>{fmt(r.uB, 4)}</td><td>{fmt(r.uc, 4)}</td>
+                  <td>{r.nuEff == null ? "–" : Number.isFinite(r.nuEff) ? r.nuEff : "∞"}</td><td>{r.k == null ? "–" : fmt(r.k, 2)}</td><td>{fmt(r.U, 4)}</td>
+                  <td className="ca-strong">{r.complete ? `${fmt(r.Ur, r.dec)} ${r.unit}` : "–"}</td></tr></tbody>
+              </table>
+            </div>
+            <p className="ca-small ca-muted">
+              {r.B ? <>Type B: {r.B.text}{r.B.spec ? "" : ` → u = U/k = ${fmt(r.B.u, 4)} ${T.key === "brix" ? "g/100 g" : T.instUnit}`}{r.B.spec ? ` = ${fmt(r.B.u, 4)} ${T.key === "brix" ? "g/100 g" : T.instUnit}` : ""}</> : "Type B: ยังไม่ได้เลือกใบรับรอง หรือข้อกำหนดเครื่องมือ"}
+              {T.key === "fiber" && r.B && <> · แปลงจาก g เป็น g/100 g ตามสมการ F = 100(M2 − M0)/M1 (ชั่ง 3 ครั้ง, M1 = {fmt(r.M1, 0)} g) = {fmt(r.uB, 4)} g/100 g</>}
+            </p>
+            {r.rCheck && <p className={r.rCheck.pass ? "ca-small ca-muted" : "ca-warn"}>
+              {!r.rCheck.pass && <AlertTriangle size={14} />} ตรวจความซ้ำ (ICUMSA GS5-1 ข้อ 11): s = {fmt(r.A.sd, 4)} {r.rCheck.pass ? "≤" : ">"} sr = r/2.8 = {r.rCheck.r}/2.8 = {fmt(r.rCheck.sr, 4)}
+              {r.rCheck.pass ? " · ผ่าน" : " · ไม่ผ่าน — ทำซ้ำ 10 ครั้งใหม่ ถ้ายังเกินให้แจ้ง Lab manager ก่อนดำเนินการต่อ"}
+              {!r.rCheck.inRange && r.A.mean != null && ` (ค่าเฉลี่ยอยู่นอกช่วงที่ค่า r ใช้ได้ ${r.rCheck.range[0]}–${r.rCheck.range[1]})`}</p>}
+            </>) : (<>
             <div className="ca-scroll">
               <table className="ca-table ca-num ca-calcbox">
                 <thead><tr><th>n</th><th>ค่าเฉลี่ย x̄</th><th>SD</th><th>RSD</th><th>RSD/√m</th><th>Calibration u/x̄</th><th>u_c,rel</th><th>u_c = u_c,rel × x̄</th><th>U = 2u_c</th><th>ค่าที่ใช้ ±</th></tr></thead>
@@ -263,6 +300,7 @@ export function UncertaintyEditor({ report, certificates, equipment, onCancel, o
               {T.key === "pol" && r.B && <> · × c = 26/(100 × {fmt(r.rho, 5)}) = {fmt(r.c, 4)} (ρ ที่ {fmt(r.brixUsed, 2)} %Brix)</>}
               {T.key === "fiber" && <> · ชั่ง 3 ครั้ง (ภาชนะ M0, ก่อนอบ M1, หลังอบ M2): u·√[(100/M1)² + (100/M1)² + (%F/M1)²]</>}
             </p>
+            </>)}
             {d.paperU && <p className="ca-small ca-muted">รายงานเดิม (กระดาษ): ± {d.paperU[T.short === "Fibre" ? "Fiber" : T.short] || "–"}</p>}
             {ti === 0 && r.A.n > 1 && r.A.sd === 0 && <p className="ca-warn"><AlertTriangle size={14} /> ค่าซ้ำทุกค่าเท่ากัน (SD = 0) — ตรวจว่าความละเอียดของการอ่านค่าเพียงพอหรือไม่</p>}
           </section>
@@ -274,8 +312,8 @@ export function UncertaintyEditor({ report, certificates, equipment, onCancel, o
         <div className="ca-grid4">
           <label className="ca-field"><span>หมายเลขตัวอย่าง</span><input value={d.example?.sampleNo || ""} onChange={setEx("sampleNo")} placeholder="0001" /></label>
           <label className="ca-field"><span>Brix</span><input value={d.example?.brix || ""} onChange={setEx("brix")} inputMode="decimal" placeholder={fmt(R.brix.A.mean, R.brix.dec)} /></label>
-          <label className="ca-field"><span>%Pol</span><input value={d.example?.pol || ""} onChange={setEx("pol")} inputMode="decimal" placeholder={fmt(R.pol.A.mean, R.pol.dec)} /></label>
-          <label className="ca-field"><span>%Fibre</span><input value={d.example?.fiber || ""} onChange={setEx("fiber")} inputMode="decimal" placeholder={fmt(R.fiber.A.mean, R.fiber.dec)} /></label>
+          <label className="ca-field"><span>{v2 ? "Pol (°Z)" : "%Pol"}</span><input value={d.example?.pol || ""} onChange={setEx("pol")} inputMode="decimal" placeholder={fmt(R.pol.A.mean, R.pol.dec)} /></label>
+          <label className="ca-field"><span>{v2 ? "Fibre (g/100 g)" : "%Fibre"}</span><input value={d.example?.fiber || ""} onChange={setEx("fiber")} inputMode="decimal" placeholder={fmt(R.fiber.A.mean, R.fiber.dec)} /></label>
         </div>
       </section>
 
