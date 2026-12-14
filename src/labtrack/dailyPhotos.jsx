@@ -16,7 +16,12 @@ import { useRef, useState } from "react";
 import { Camera, X, AlertTriangle } from "lucide-react";
 
 const ENV = import.meta.env || {};
-export const PHOTO_UPLOAD_URL = ENV.VITE_PHOTO_UPLOAD_URL || "";
+// Photo capture is switched off for now (14 ธ.ค. 2569: Daily check goes back
+// to typed values only until the open issue is solved). Set to true to turn
+// it back on; nothing else needs to change. Photos already saved on records
+// are kept and still shown.
+export const PHOTOS_ENABLED = false;
+export const PHOTO_UPLOAD_URL = PHOTOS_ENABLED ? (ENV.VITE_PHOTO_UPLOAD_URL || "") : "";
 const PHOTO_UPLOAD_KEY = ENV.VITE_PHOTO_UPLOAD_KEY || "";
 
 const MAX_SIDE = 1600;       // px, long side after shrinking
@@ -180,7 +185,7 @@ export function DailyPhotos({ photos = [], onChange, equip, recorder = "", onBus
         )}
       </div>
       <input ref={inputRef} type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={onPick} />
-      {!configured && (
+      {!configured && PHOTOS_ENABLED && (
         <div style={{ fontSize: 11.5, color: "var(--muted, #5B6675)", marginTop: 6 }}>ยังไม่ได้ตั้งค่าที่เก็บรูป (ผู้ดูแลระบบต้องใส่ลิงก์ Apps Script ใน Vercel ก่อน)</div>
       )}
     </div>
